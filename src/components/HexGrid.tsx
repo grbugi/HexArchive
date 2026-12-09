@@ -24,9 +24,7 @@ export function HexGrid({ cols = 8, rows = 5, size = 20, animated = false }: Hex
     canvas.width = width
     canvas.height = height
 
-    let frame = 0
-    let animId: number
-
+    // Draw static hexagons (no animation to prevent flickering)
     function draw() {
       if (!ctx) return
       ctx.clearRect(0, 0, width, height)
@@ -36,12 +34,8 @@ export function HexGrid({ cols = 8, rows = 5, size = 20, animated = false }: Hex
           const x = sqrt3 * size * (col + 0.5 * (row & 1)) + sqrt3 * size / 2
           const y = size * 1.5 * row + size
 
-          // Calculate opacity based on animation
-          let alpha = 0.15
-          if (animated) {
-            const wave = Math.sin((frame * 0.02) + col * 0.3 + row * 0.5)
-            alpha = 0.08 + 0.12 * (wave * 0.5 + 0.5)
-          }
+          // Static opacity
+          const alpha = 0.15
 
           // Draw hexagon
           ctx.beginPath()
@@ -54,10 +48,8 @@ export function HexGrid({ cols = 8, rows = 5, size = 20, animated = false }: Hex
           }
           ctx.closePath()
 
-          // Fill with varying darkness
-          const darkness = animated 
-            ? Math.sin((frame * 0.015) + col * 0.5 - row * 0.3) * 0.5 + 0.5
-            : (col + row) % 3 === 0 ? 0.3 : (col + row) % 3 === 1 ? 0.1 : 0.05
+          // Static fill pattern
+          const darkness = (col + row) % 3 === 0 ? 0.3 : (col + row) % 3 === 1 ? 0.1 : 0.05
 
           ctx.fillStyle = `rgba(16, 185, 129, ${alpha + darkness * 0.1})`
           ctx.fill()
@@ -66,19 +58,10 @@ export function HexGrid({ cols = 8, rows = 5, size = 20, animated = false }: Hex
           ctx.stroke()
         }
       }
-
-      if (animated) {
-        frame++
-        animId = requestAnimationFrame(draw)
-      }
     }
 
     draw()
-
-    return () => {
-      if (animId) cancelAnimationFrame(animId)
-    }
-  }, [cols, rows, size, animated])
+  }, [cols, rows, size]) // Removed 'animated' from dependencies
 
   return (
     <canvas

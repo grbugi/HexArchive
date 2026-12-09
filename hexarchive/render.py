@@ -3,6 +3,8 @@ Rendering module for HexArchive.
 
 Handles rendering of hexagonal glyphs, fiducial markers,
 calibration strips, and micro-beacons onto a bitmap image.
+
+OPTIMIZED: Uses numpy vectorized operations instead of per-glyph PIL drawing.
 """
 
 import numpy as np
@@ -51,252 +53,242 @@ def create_page_image(width_mm: float, height_mm: float, dpi: int) -> Tuple[np.n
     return img, width_px, height_px
 
 
-def draw_hexagon_filled(img: np.ndarray, cx: float, cy: float, size: float, 
-                        value: int, anti_alias: bool = False):
+def _precompute_hex_mask(size: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Draw a filled hexagon at the given position.
-    
-    Args:
-        img: Image array (modified in-place)
-        cx, cy: Center coordinates
-        size: Hexagon size (center to vertex)
-        value: Fill value (0=black, 128=gray, 255=white)
-        anti_alias: Whether to use anti-aliasing
+    Precompute sector masks for a single hexagon of given size.
+    Returns masks for each of the 6 sectors and the core.
     """
-    vertices = get_hex_vertices(cx, cy, size)
+    # Create a local coordinate system centered at (0,0)
+    # Size of the local grid
+    grid_size = int(size * 2.2) + 2
+    half = grid_size // 2
     
-    # Convert to integer coordinates for polygon fill
-    pts = [(int(v[0]), int(v[1])) for v in vertices]
+    # Create coordinate grids
+    y, x = np.mgrid[-half:half+1, -half:half+1]
     
-    h, w = img.shape[:2]
+    # Compute angle and distance from center for each pixel
+    angles = np.arctan2(y, x)  # -pi to pi
+    distances = np.sqrt(x*x + y*y)
     
-    # Simple scanline fill for the hexagon
-    min_y = max(0, int(min(v[1] for v in vertices)))
-    max_y = min(h - 1, int(max(v[1] for v in vertices)))
-    min_x = max(0, int(min(v[0] for v in vertices)))
-    max_x = min(w - 1, int(max(v[0] for v in vertices)))
+    # Hexagon boundary: for pointy-top, the boundary depends on angle
+    # The hexagon has vertices at angles -90, -30, 30, 90, 150, 210 degrees
+    # For pointy-top, the "radius" at angle theta is:
+    # r(θ) = size * cos(30°) / cos(θ mod 60° - 30°)
     
-    # Use PIL for accurate polygon rendering
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    draw.polygon(pts, fill=value)
-    img[:] = np.array(temp_img)
+    # Normalize angles to 0-360 range
+    angles_deg = np.degrees(angles)
+    angles_deg = np.where(angles_deg < 0, angles_deg + 360, angles_deg)
+    
+    # For each sector (60° wedge), compute the hexagon boundary distance
+    # Sector i covers angles from (60*i - 90) to (60*(i+1) - 90) degrees
+    # But we need to check if pixel is inside hexagon AND in which sector
+    
+    # Hexagon mask: pixel is inside if distance < hex_radius at that angle
+    # For pointy-top hexagon with size s:
+    # The boundary consists of 6 edges. For a given angle θ,
+    # the distance to boundary is: s * cos(30°) / cos(θ mod 60° - 30°)
+    
+    # Normalize to 0-60 range
+    angle_mod = angles_deg % 60
+    # Distance to hex boundary at this angle
+    hex_r = size * math.cos(math.radians(30)) / np.cos(np.radians(angle_mod - 30))
+    
+    # Hexagon mask
+    hex_mask = distances <= hex_r
+    
+    # Sector masks: divide hexagon into 6 sectors
+    # Sector i: angle from (60*i - 90) to (60*(i+1) - 90)
+    sector_masks = []
+    for i in range(6):
+        start_angle = 60 * i - 90
+        end_angle = 60 * (i + 1) - 90
+        
+        # Normalize angles for comparison
+        a = angles_deg.copy()
+        if start_angle < 0:
+            # Sector wraps around 0/360
+            in_sector = (a >= (start_angle + 360)) | (a < end_angle)
+        else:
+            in_sector = (a >= start_angle) & (a < end_angle)
+        
+        sector_masks.append(hex_mask & in_sector)
+    
+    # Core mask: small circle in center
+    core_r = size * 0.15
+    core_mask = distances <= core_r
+    
+    return hex_mask, np.array(sector_masks), core_mask, half
 
 
-def draw_sector(img: np.ndarray, cx: float, cy: float, size: float,
-                sector_idx: int, state: int):
+def _draw_hex_fast(img: np.ndarray, cx: int, cy: int, size: float,
+                   sectors: Tuple[int, ...], core_state: int,
+                   sector_masks: np.ndarray, core_mask: np.ndarray,
+                   half: int):
     """
-    Draw a single sector of a hexagonal glyph.
-    
-    A sector is a triangular region from center to an edge.
-    
-    Args:
-        img: Image array (modified in-place)
-        cx, cy: Center of hexagon
-        size: Hexagon size
-        sector_idx: Sector index (0-5)
-        state: 0=white, 1=gray (50% raster), 2=black
+    Draw a single hex glyph using precomputed masks.
+    Much faster than PIL polygon drawing.
     """
-    # Map state to pixel value
-    if state == 0:
-        value = 255  # White
-    elif state == 1:
-        value = 128  # Gray 50%
-    else:
-        value = 0  # Black
+    h, w = img.shape
     
-    vertices = get_hex_vertices(cx, cy, size)
+    # State to pixel value mapping
+    state_values = [255, 128, 0]  # white, gray, black
     
-    # Sector triangle: center -> vertex[i] -> vertex[(i+1)%6]
-    v1 = vertices[sector_idx]
-    v2 = vertices[(sector_idx + 1) % 6]
-    
-    pts = [(int(cx), int(cy)), (int(v1[0]), int(v1[1])), (int(v2[0]), int(v2[1]))]
-    
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    draw.polygon(pts, fill=value)
-    img[:] = np.array(temp_img)
-
-
-def draw_glyph(img: np.ndarray, cx: float, cy: float, size: float,
-               sectors: Tuple[int, ...], core_state: int, core_size: int = 3):
-    """
-    Draw a complete hexagonal glyph.
-    
-    Args:
-        img: Image array (modified in-place)
-        cx, cy: Center coordinates
-        size: Hexagon size
-        sectors: Tuple of 6 sector states (0, 1, or 2)
-        core_state: Core state (0 or 1)
-        core_size: Core block size in pixels (2 or 3)
-    """
-    # First, determine core polarity based on number of black sectors
+    # Determine core polarity
     num_black = sum(1 for s in sectors if s == 2)
+    inverted = num_black > 3
+    
+    if inverted:
+        core_value = 255 if core_state == 0 else 128
+    else:
+        core_value = 0 if core_state == 0 else 128
+    
+    # Compute bounding box in image
+    y0 = max(0, cy - half)
+    y1 = min(h, cy + half + 1)
+    x0 = max(0, cx - half)
+    x1 = min(w, cx + half + 1)
+    
+    if y1 <= y0 or x1 <= x0:
+        return
+    
+    # Compute corresponding region in mask
+    my0 = y0 - (cy - half)
+    my1 = y1 - (cy - half)
+    mx0 = x0 - (cx - half)
+    mx1 = x1 - (cx - half)
+    
+    # Clip mask indices
+    my0 = max(0, my0)
+    my1 = min(sector_masks.shape[1], my1)
+    mx0 = max(0, mx0)
+    mx1 = min(sector_masks.shape[2], mx1)
+    
+    # Adjust image region if mask was clipped
+    iy0 = y0 + (my0 - (y0 - (cy - half)))
+    iy1 = y0 + (my1 - (y0 - (cy - half)))
+    ix0 = x0 + (mx0 - (x0 - (cx - half)))
+    ix1 = x0 + (mx1 - (x0 - (cx - half)))
+    
+    # Ensure bounds are valid
+    if iy0 < 0: iy0 = 0
+    if ix0 < 0: ix0 = 0
+    if iy1 > h: iy1 = h
+    if ix1 > w: ix1 = w
+    
+    actual_h = min(my1 - my0, iy1 - iy0)
+    actual_w = min(mx1 - mx0, ix1 - ix0)
+    
+    if actual_h <= 0 or actual_w <= 0:
+        return
     
     # Draw sectors
     for i, state in enumerate(sectors):
-        draw_sector(img, cx, cy, size, i, state)
+        if state == 0:
+            continue  # White = background, skip
+        mask_region = sector_masks[i, my0:my0+actual_h, mx0:mx0+actual_w]
+        img_region = img[iy0:iy0+actual_h, ix0:ix0+actual_w]
+        img_region[mask_region] = state_values[state]
     
     # Draw core
-    if num_black <= 3:
-        # Direct polarity: core_state 0 = black, 1 = gray
-        core_value = 0 if core_state == 0 else 128
-    else:
-        # Inverted polarity: core_state 0 = white, 1 = gray
-        core_value = 255 if core_state == 0 else 128
-    
-    # Draw core as a small filled polygon (circle approximation)
-    core_radius = size * 0.15
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    
-    x0 = int(cx - core_radius)
-    y0 = int(cy - core_radius)
-    x1 = int(cx + core_radius)
-    y1 = int(cy + core_radius)
-    draw.ellipse([x0, y0, x1, y1], fill=core_value)
-    
-    img[:] = np.array(temp_img)
+    core_region = core_mask[my0:my0+actual_h, mx0:mx0+actual_w]
+    img_region = img[iy0:iy0+actual_h, ix0:ix0+actual_w]
+    img_region[core_region] = core_value
 
 
-def draw_fiducial_marker(img: np.ndarray, cx: float, cy: float, 
-                         size: float, marker_id: int):
-    """
-    Draw an asymmetric fiducial marker for orientation detection.
-    
-    Each of the 4 corner markers is unique to determine 0°/90°/180°/270° rotation.
-    
-    Args:
-        img: Image array
-        cx, cy: Center position
-        size: Marker size
-        marker_id: 0-3 identifying which corner
-    """
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    
-    # Draw a large filled square as base
+def draw_fiducial_marker_fast(img: np.ndarray, cx: int, cy: int, 
+                               size: float, marker_id: int):
+    """Draw fiducial marker using numpy operations."""
+    h, w = img.shape
     half = int(size * 1.5)
-    draw.rectangle([int(cx - half), int(cy - half), 
-                    int(cx + half), int(cy + half)], fill=0)
-    
-    # Draw white inner square
     inner = int(size * 0.8)
-    draw.rectangle([int(cx - inner), int(cy - inner),
-                    int(cx + inner), int(cy + inner)], fill=255)
-    
-    # Draw black center
     center = int(size * 0.4)
-    draw.rectangle([int(cx - center), int(cy - center),
-                    int(cx + center), int(cy + center)], fill=0)
     
-    # Add asymmetric indicator based on marker_id
-    # This creates a unique pattern for each corner
+    # Outer black square
+    y0 = max(0, cy - half)
+    y1 = min(h, cy + half + 1)
+    x0 = max(0, cx - half)
+    x1 = min(w, cx + half + 1)
+    if y1 > y0 and x1 > x0:
+        img[y0:y1, x0:x1] = 0
+    
+    # Inner white square
+    y0 = max(0, cy - inner)
+    y1 = min(h, cy + inner + 1)
+    x0 = max(0, cx - inner)
+    x1 = min(w, cx + inner + 1)
+    if y1 > y0 and x1 > x0:
+        img[y0:y1, x0:x1] = 255
+    
+    # Center black square
+    y0 = max(0, cy - center)
+    y1 = min(h, cy + center + 1)
+    x0 = max(0, cx - center)
+    x1 = min(w, cx + center + 1)
+    if y1 > y0 and x1 > x0:
+        img[y0:y1, x0:x1] = 0
+    
+    # Asymmetric indicator
     offset = int(size * 1.2)
-    indicator_size = int(size * 0.5)
+    ind = int(size * 0.5)
     
-    if marker_id == 0:  # Top-left: indicator to upper-right
-        draw.rectangle([int(cx + offset - indicator_size), int(cy - offset - indicator_size),
-                        int(cx + offset + indicator_size), int(cy - offset + indicator_size)], fill=0)
-    elif marker_id == 1:  # Top-right: indicator to lower-right
-        draw.rectangle([int(cx + offset - indicator_size), int(cy + offset - indicator_size),
-                        int(cx + offset + indicator_size), int(cy + offset + indicator_size)], fill=0)
-    elif marker_id == 2:  # Bottom-right: indicator to lower-left
-        draw.rectangle([int(cx - offset - indicator_size), int(cy + offset - indicator_size),
-                        int(cx - offset + indicator_size), int(cy + offset + indicator_size)], fill=0)
-    elif marker_id == 3:  # Bottom-left: indicator to upper-left
-        draw.rectangle([int(cx - offset - indicator_size), int(cy - offset - indicator_size),
-                        int(cx - offset + indicator_size), int(cy - offset + indicator_size)], fill=0)
+    if marker_id == 0:
+        ix, iy = cx + offset, cy - offset
+    elif marker_id == 1:
+        ix, iy = cx + offset, cy + offset
+    elif marker_id == 2:
+        ix, iy = cx - offset, cy + offset
+    else:
+        ix, iy = cx - offset, cy - offset
     
-    img[:] = np.array(temp_img)
+    y0 = max(0, iy - ind)
+    y1 = min(h, iy + ind + 1)
+    x0 = max(0, ix - ind)
+    x1 = min(w, ix + ind + 1)
+    if y1 > y0 and x1 > x0:
+        img[y0:y1, x0:x1] = 0
 
 
-def draw_calibration_strip(img: np.ndarray, x: int, y: int, 
-                           width: int, height: int, orientation: str = 'horizontal'):
-    """
-    Draw a calibration strip with reference patches (white, gray, black).
-    
-    Args:
-        img: Image array
-        x, y: Starting position
-        width, height: Strip dimensions
-        orientation: 'horizontal' or 'vertical'
-    """
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
+def draw_calibration_strip_fast(img: np.ndarray, x: int, y: int,
+                                 width: int, height: int, orientation: str = 'horizontal'):
+    """Draw calibration strip using numpy."""
+    h, w_img = img.shape
     
     if orientation == 'horizontal':
         third = width // 3
-        # White patch
-        draw.rectangle([x, y, x + third, y + height], fill=255, outline=0)
-        # Gray patch (50%)
-        draw.rectangle([x + third, y, x + 2 * third, y + height], fill=128, outline=0)
-        # Black patch
-        draw.rectangle([x + 2 * third, y, x + width, y + height], fill=0, outline=0)
+        # White
+        img[y:y+height, x:x+third] = 255
+        # Gray
+        img[y:y+height, x+third:x+2*third] = 128
+        # Black
+        img[y:y+height, x+2*third:x+width] = 0
     else:
         third = height // 3
-        draw.rectangle([x, y, x + width, y + third], fill=255, outline=0)
-        draw.rectangle([x, y + third, x + width, y + 2 * third], fill=128, outline=0)
-        draw.rectangle([x, y + 2 * third, x + width, y + height], fill=0, outline=0)
-    
-    img[:] = np.array(temp_img)
+        img[y:y+third, x:x+width] = 255
+        img[y+third:y+2*third, x:x+width] = 128
+        img[y+2*third:y+height, x:x+width] = 0
 
 
-def draw_micro_beacon(img: np.ndarray, cx: float, cy: float, size: float):
-    """
-    Draw a micro-beacon for local tracking/grid correction.
-    
-    A small cross or dot that helps compensate for paper deformation.
-    
-    Args:
-        img: Image array
-        cx, cy: Center position
-        size: Beacon size (small, ~2-3 pixels)
-    """
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    
-    r = int(size)
-    # Draw small cross
-    draw.line([int(cx) - r, int(cy), int(cx) + r, int(cy)], fill=0, width=1)
-    draw.line([int(cx), int(cy) - r, int(cx), int(cy) + r], fill=0, width=1)
-    
-    img[:] = np.array(temp_img)
-
-
-def render_page(glyphs_data: List[Tuple[Tuple[int, ...], int]],
+def render_page(glyphs_ List[Tuple[Tuple[int, ...], int]],
                 num_cols: int, num_rows: int,
                 page_width_px: int, page_height_px: int,
                 margin_px: int, cell_size: int,
                 dpi: int) -> np.ndarray:
     """
     Render a complete page with all elements.
-    
-    Args:
-        glyphs_data: List of (sectors, core_state) for each hex position
-        num_cols: Number of hex columns
-        num_rows: Number of hex rows
-        page_width_px: Page width in pixels
-        page_height_px: Page height in pixels
-        margin_px: Margin in pixels
-        cell_size: Cell size parameter
-        dpi: Resolution
-    
-    Returns:
-        Rendered page as numpy array (grayscale)
+    OPTIMIZED: Uses precomputed masks and numpy operations.
     """
     size = hex_size_to_pixel_size(cell_size)
     
     # Create blank page
     img = np.full((page_height_px, page_width_px), 255, dtype=np.uint8)
     
+    # Precompute hex masks for this cell size
+    _, sector_masks, core_mask, half = _precompute_hex_mask(size)
+    
     # Calculate grid offset (center the grid in printable area)
     print_w = page_width_px - 2 * margin_px
     print_h = page_height_px - 2 * margin_px
     
-    # Grid dimensions in pixels
     grid_width = SQRT3 * size * num_cols
     grid_height = size * 1.5 * (num_rows - 1) + 2 * size if num_rows > 1 else 2 * size
     
@@ -307,67 +299,44 @@ def render_page(glyphs_data: List[Tuple[Tuple[int, ...], int]],
     fid_size = size * 2.0
     fid_margin = margin_px / 2
     
-    draw_fiducial_marker(img, fid_margin + fid_size, fid_margin + fid_size, fid_size, 0)
-    draw_fiducial_marker(img, page_width_px - fid_margin - fid_size, fid_margin + fid_size, fid_size, 1)
-    draw_fiducial_marker(img, page_width_px - fid_margin - fid_size, page_height_px - fid_margin - fid_size, fid_size, 2)
-    draw_fiducial_marker(img, fid_margin + fid_size, page_height_px - fid_margin - fid_size, fid_size, 3)
+    draw_fiducial_marker_fast(img, int(fid_margin + fid_size), int(fid_margin + fid_size), fid_size, 0)
+    draw_fiducial_marker_fast(img, int(page_width_px - fid_margin - fid_size), int(fid_margin + fid_size), fid_size, 1)
+    draw_fiducial_marker_fast(img, int(page_width_px - fid_margin - fid_size), int(page_height_px - fid_margin - fid_size), fid_size, 2)
+    draw_fiducial_marker_fast(img, int(fid_margin + fid_size), int(page_height_px - fid_margin - fid_size), fid_size, 3)
     
-    # Draw calibration strips along edges
+    # Draw calibration strips
     cal_height = max(8, int(size * 1.5))
     cal_margin = int(fid_margin + fid_size * 2)
     
-    # Top strip
-    draw_calibration_strip(img, cal_margin, int(fid_margin), 
-                           page_width_px - 2 * cal_margin, cal_height, 'horizontal')
-    # Bottom strip
-    draw_calibration_strip(img, cal_margin, page_height_px - int(fid_margin) - cal_height,
-                           page_width_px - 2 * cal_margin, cal_height, 'horizontal')
-    # Left strip
-    draw_calibration_strip(img, int(fid_margin), cal_margin,
-                           cal_height, page_height_px - 2 * cal_margin, 'vertical')
-    # Right strip
-    draw_right_calibration(img, page_width_px - int(fid_margin) - cal_height, cal_margin,
-                           cal_height, page_height_px - 2 * cal_margin)
+    draw_calibration_strip_fast(img, cal_margin, int(fid_margin),
+                                 page_width_px - 2 * cal_margin, cal_height, 'horizontal')
+    draw_calibration_strip_fast(img, cal_margin, page_height_px - int(fid_margin) - cal_height,
+                                 page_width_px - 2 * cal_margin, cal_height, 'horizontal')
+    draw_calibration_strip_fast(img, int(fid_margin), cal_margin,
+                                 cal_height, page_height_px - 2 * cal_margin, 'vertical')
+    draw_calibration_strip_fast(img, page_width_px - int(fid_margin) - cal_height, cal_margin,
+                                 cal_height, page_height_px - 2 * cal_margin, 'vertical')
     
-    # Draw micro-beacons (every N hexagons)
-    beacon_interval = max(4, num_cols // 8)
-    beacon_size = max(1, int(size * 0.2))
-    
-    for row in range(0, num_rows, beacon_interval):
-        for col in range(0, num_cols, beacon_interval):
-            x, y = hex_to_pixel(col, row, size)
-            bx = x + offset_x
-            by = y + offset_y
-            # Only draw if not overlapping with a glyph position
-            draw_micro_beacon(img, bx, by, beacon_size)
-    
-    # Draw glyphs
+    # Draw glyphs using fast method
+    total = len(glyphs_data)
     glyph_idx = 0
     for row in range(num_rows):
         for col in range(num_cols):
-            if glyph_idx >= len(glyphs_data):
+            if glyph_idx >= total:
                 break
             
             x, y = hex_to_pixel(col, row, size)
-            cx = x + offset_x
-            cy = y + offset_y
+            cx = int(x + offset_x)
+            cy = int(y + offset_y)
             
             sectors, core_state = glyphs_data[glyph_idx]
-            draw_glyph(img, cx, cy, size, sectors, core_state)
+            _draw_hex_fast(img, cx, cy, size, sectors, core_state,
+                          sector_masks, core_mask, half)
             glyph_idx += 1
+        
+        # Progress indicator every 100 rows
+        if row % 100 == 0 and row > 0:
+            pct = (row * num_cols) / total * 100
+            print(f"    [RENDER] Row {row}/{num_rows} ({pct:.0f}%)")
     
     return img
-
-
-def draw_right_calibration(img: np.ndarray, x: int, y: int, 
-                           width: int, height: int):
-    """Draw right-side vertical calibration strip."""
-    temp_img = Image.fromarray(img)
-    draw = ImageDraw.Draw(temp_img)
-    
-    third = height // 3
-    draw.rectangle([x, y, x + width, y + third], fill=255, outline=0)
-    draw.rectangle([x, y + third, x + width, y + 2 * third], fill=128, outline=0)
-    draw.rectangle([x, y + 2 * third, x + width, y + height], fill=0, outline=0)
-    
-    img[:] = np.array(temp_img)
