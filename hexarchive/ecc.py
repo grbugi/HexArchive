@@ -141,8 +141,21 @@ def encode_with_ecc(data: bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
     """
     data_len = len(data)
     
-    # Split data into blocks
-    block_size = (data_len + num_interleave_blocks - 1) // num_interleave_blocks
+    # Handle very small data: no interleaving, minimal ECC
+    if data_len < 8:
+        # For tiny data, use single block with minimal ECC
+        num_interleave_blocks = 1
+        block_size = max(data_len, 2)
+        # Pad data
+        data = data + b'\x00' * (block_size - data_len)
+    else:
+        # Reduce interleaving blocks if data is small
+        while num_interleave_blocks > 1 and data_len // num_interleave_blocks < 8:
+            num_interleave_blocks //= 2
+        
+        # Split data into blocks
+        block_size = (data_len + num_interleave_blocks - 1) // num_interleave_blocks
+    
     blocks = []
     for i in range(num_interleave_blocks):
         start = i * block_size
@@ -153,7 +166,11 @@ def encode_with_ecc(data: bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
         blocks.append(block)
     
     # Compute ECC symbols per block
+    # Constraint: nsym must be < block_size and >= 2
     nsym = compute_ecc_symbols(block_size, ecc_percent)
+    
+    # Ensure nsym is valid: must be at least 2 and strictly less than block_size
+    nsym = max(2, min(nsym, block_size - 1))
     
     # RS encode each block
     encoded_blocks = []
