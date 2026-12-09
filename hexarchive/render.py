@@ -55,12 +55,12 @@ def create_page_image(width_mm: float, height_mm: float, dpi: int) -> Tuple[np.n
 
 def _precompute_hex_mask(size: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Precompute sector masks for a single hexagon of given size.
+    Precompute sector masks for a single POINTY-TOP hexagon of given size.
     Returns masks for each of the 6 sectors and the core.
     
-    For pointy-top hexagon:
-    - Vertex 0: top (-90°)
-    - Vertex 1: upper-right (-30°)
+    For POINTY-TOP hexagon (vertex at top):
+    - Vertex 0: top (-90° or 270°)
+    - Vertex 1: upper-right (-30° or 330°)
     - Vertex 2: lower-right (30°)
     - Vertex 3: bottom (90°)
     - Vertex 4: lower-left (150°)
@@ -83,31 +83,42 @@ def _precompute_hex_mask(size: float) -> Tuple[np.ndarray, np.ndarray, np.ndarra
     angles_deg = np.degrees(angles)
     angles_deg = np.where(angles_deg < 0, angles_deg + 360, angles_deg)
     
-    # For pointy-top hexagon, compute boundary distance at each angle
-    # The hexagon has vertices at: -90, -30, 30, 90, 150, 210 degrees
-    # For a given angle θ, distance to boundary is:
-    # r(θ) = size * cos(30°) / cos((θ mod 60°) - 30°)
+    # For POINTY-TOP hexagon, compute boundary distance at each angle
+    # Vertices are at: 270°, 330°, 30°, 90°, 150°, 210° (or -90°, -30°, 30°, 90°, 150°, 210°)
+    # The boundary consists of 6 edges connecting these vertices
     
-    # Normalize angle to 0-60 range for boundary calculation
-    angle_mod = angles_deg % 60
+    # For pointy-top, the distance to boundary at angle θ:
+    # We need to find which edge the angle falls on and compute distance to that edge
+    
+    # Simpler approach: use the fact that for pointy-top,
+    # the "flat" sides are at angles 0°, 60°, 120°, 180°, 240°, 300°
+    # and vertices are at 30°, 90°, 150°, 210°, 270°, 330°
+    
+    # Shift angles by 30° to align with flat-top formula, then use flat-top formula
+    angles_shifted = (angles_deg + 30) % 360
+    
+    # Now use flat-top formula on shifted angles
+    angle_mod = angles_shifted % 60
     hex_r = size * math.cos(math.radians(30)) / np.cos(np.radians(angle_mod - 30))
     
     # Hexagon mask: pixel is inside if distance <= hex_r
     hex_mask = distances <= hex_r
     
     # Sector masks: divide hexagon into 6 sectors
-    # Sector i: angle from (60*i - 90) to (60*(i+1) - 90)
-    # Normalize to 0-360 range
+    # For pointy-top, sector i goes from vertex i to vertex (i+1)%6
+    # Vertex angles (in 0-360 range): 270, 330, 30, 90, 150, 210
+    vertex_angles = [270, 330, 30, 90, 150, 210]
+    
     sector_masks = []
     for i in range(6):
-        start_angle = (60 * i - 90) % 360
-        end_angle = (60 * (i + 1) - 90) % 360
+        start_angle = vertex_angles[i]
+        end_angle = vertex_angles[(i + 1) % 6]
         
+        # Handle wrap-around
         if start_angle < end_angle:
-            # Normal case: sector doesn't wrap around 0
             in_sector = (angles_deg >= start_angle) & (angles_deg < end_angle)
         else:
-            # Sector wraps around 0/360
+            # Sector wraps around 360/0
             in_sector = (angles_deg >= start_angle) | (angles_deg < end_angle)
         
         sector_masks.append(hex_mask & in_sector)
@@ -312,21 +323,37 @@ def render_page(glyphs_data: List[Tuple[Tuple[int, ...], int]],
     print_w = page_width_px - 2 * margin_px
     print_h = page_height_px - 2 * margin_px
     
-    # For pointy-top hexagons:
+    # For POINTY-TOP hexagons:
     # - Width of one hex = sqrt(3) * size
     # - Height of one hex = 2 * size
-    # - Horizontal spacing = sqrt(3) * size
-    # - Vertical spacing = 1.5 * size
+    # - Horizontal spacing between centers = sqrt(3) * size
+    # - Vertical spacing between centers = 1.5 * size
+    # - Odd rows are shifted right by sqrt(3) * size / 2
     
     hex_width = SQRT3 * size
     hex_height = 2 * size
+    h_spacing = SQRT3 * size
+    v_spacing = 1.5 * size
     
-    grid_width = hex_width * num_cols
-    grid_height = hex_height + 1.5 * size * (num_rows - 1) if num_rows > 1 else hex_height
+    # Calculate actual grid dimensions
+    # Width: from left edge of first hex to right edge of last hex
+    # For num_cols hexagons with spacing h_spacing:
+    # Total width = hex_width + (num_cols - 1) * h_spacing + h_spacing/2 (for odd row offset)
+    if num_cols > 0:
+        grid_width = hex_width + (num_cols - 1) * h_spacing + h_spacing / 2
+    else:
+        grid_width = 0
     
-    # Center the grid
+    # Height: from top vertex of first row to bottom vertex of last row
+    if num_rows > 0:
+        grid_height = hex_height + (num_rows - 1) * v_spacing
+    else:
+        grid_height = 0
+    
+    # Center the grid in printable area
+    # offset_x/y is the position where hex_to_pixel(0, 0) should be placed
     offset_x = margin_px + (print_w - grid_width) / 2 + hex_width / 2
-    offset_y = margin_px + (print_h - grid_height) / 2 + size  # +size to account for top vertex
+    offset_y = margin_px + (print_h - grid_height) / 2 + size  # +size for top vertex
     
     # Draw fiducial markers at corners
     fid_size = size * 2.0
