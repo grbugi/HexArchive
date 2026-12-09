@@ -20,13 +20,14 @@ from hexarchive.decoder import HexDecoder
 
 app = FastAPI(title="HexArchive API", version="1.0.0")
 
-# CORS for frontend
+# CORS for frontend - allow all origins for development
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_credentials=False,  # Must be False when allow_origins=["*"]
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
 
 

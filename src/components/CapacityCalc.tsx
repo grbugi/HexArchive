@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 
 const PAPER_SIZES: Record<string, [number, number]> = {
   'A3': [297, 420],
@@ -69,8 +69,18 @@ export function CapacityCalc() {
   const [cellSize, setCellSize] = useState(10)
   const [eccPercent, setEccPercent] = useState(20)
 
-  const result = useMemo(() => computeCapacity({ paper, dpi, margin, cellSize, eccPercent }), 
-    [paper, dpi, margin, cellSize, eccPercent])
+  // Debounced state for computation
+  const [debouncedParams, setDebouncedParams] = useState({ paper, dpi, margin, cellSize, eccPercent })
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedParams({ paper, dpi, margin, cellSize, eccPercent })
+    }, 150) // 150ms debounce
+    return () => clearTimeout(timer)
+  }, [paper, dpi, margin, cellSize, eccPercent])
+
+  const result = useMemo(() => computeCapacity(debouncedParams), 
+    [debouncedParams])
 
   return (
     <div className="space-y-6">
@@ -178,7 +188,7 @@ export function CapacityCalc() {
       {/* Visual Preview */}
       <div className="rounded-xl border border-gray-800/50 bg-gray-900/30 p-6">
         <h3 className="text-lg font-bold text-white mb-4">Визуализация сетки</h3>
-        <div className="flex justify-center">
+        <div className="flex justify-center overflow-auto max-h-[600px]">
           <GridPreview cols={result.numCols} rows={result.numRows} />
         </div>
         <p className="text-center text-xs text-gray-500 mt-3">
@@ -275,35 +285,44 @@ function ResultCard({ label, value, unit, highlight = false }: {
 }
 
 function GridPreview({ cols, rows }: { cols: number; rows: number }) {
-  // Scale down for display
-  const maxDisplaySize = 400
-  const scale = Math.min(maxDisplaySize / cols, 200 / rows, 4)
-  const displayW = cols * scale
-  const displayH = rows * scale
+  // Larger display size
+  const maxDisplaySize = 800
+  const scale = Math.min(maxDisplaySize / cols, 500 / rows, 6)
+  const displayW = Math.max(100, cols * scale)
+  const displayH = Math.max(100, rows * scale)
   
-  const cells: React.ReactNode[] = []
-  const stepX = displayW / cols
-  const stepY = displayH / rows
-  
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      // Pseudo-random fill based on position
-      const hash = ((c * 7 + r * 13) % 5)
-      const fill = hash === 0 ? '#1a1a1a' : hash === 1 ? '#555' : hash === 2 ? '#888' : hash === 3 ? '#bbb' : '#eee'
-      
-      cells.push(
-        <rect
-          key={`${c}-${r}`}
-          x={c * stepX + 0.5}
-          y={r * stepY + 0.5}
-          width={stepX - 1}
-          height={stepY - 1}
-          fill={fill}
-          rx={0.5}
-        />
-      )
+  // Memoize cells to prevent re-rendering
+  const cells = React.useMemo(() => {
+    const result: React.ReactNode[] = []
+    const stepX = displayW / cols
+    const stepY = displayH / rows
+    
+    // Limit number of cells for performance
+    const maxCells = 10000
+    const skipX = Math.max(1, Math.ceil(cols * rows / maxCells))
+    
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if ((r * cols + c) % skipX !== 0) continue
+        
+        // Pseudo-random fill based on position
+        const hash = ((c * 7 + r * 13) % 5)
+        const fill = hash === 0 ? '#1a1a1a' : hash === 1 ? '#555' : hash === 2 ? '#888' : hash === 3 ? '#bbb' : '#eee'
+        
+        result.push(
+          <rect
+            key={`${c}-${r}`}
+            x={c * stepX}
+            y={r * stepY}
+            width={stepX * skipX}
+            height={stepY}
+            fill={fill}
+          />
+        )
+      }
     }
-  }
+    return result
+  }, [cols, rows, displayW, displayH])
   
   return (
     <svg width={displayW + 4} height={displayH + 4} className="rounded border border-gray-800">

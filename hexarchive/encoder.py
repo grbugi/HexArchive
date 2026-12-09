@@ -116,9 +116,15 @@ class HexEncoder:
         Returns:
             List of output file paths
         """
+        import time
+        start_time = time.time()
+        
+        print(f"  [DEBUG] Reading input file...")
         # Read input file
         with open(input_path, 'rb') as f:
             original_data = f.read()
+        
+        print(f"  [DEBUG] File read: {len(original_data)} bytes in {time.time() - start_time:.2f}s")
         
         filename = os.path.basename(input_path)
         file_hash = compute_file_hash(original_data)
@@ -127,38 +133,56 @@ class HexEncoder:
         data_to_encode = original_data
         compressed = False
         
+        print(f"  [DEBUG] Compression enabled: {self.compress}")
         if self.compress and HAS_ZSTD:
+            print(f"  [DEBUG] Compressing with Zstandard...")
             cctx = zstd.ZstdCompressor(level=3)
             compressed_data = cctx.compress(original_data)
             if len(compressed_data) < len(original_data):
                 data_to_encode = compressed_data
                 compressed = True
+                print(f"  [DEBUG] Compressed: {len(original_data)} -> {len(compressed_data)} bytes")
+            else:
+                print(f"  [DEBUG] Compression skipped (no benefit)")
         
         # Calculate pages needed
         capacity = self.get_capacity_bytes()
         total_pages = max(1, (len(data_to_encode) + capacity - 1) // capacity)
         
+        print(f"  [DEBUG] Total pages needed: {total_pages}")
+        
         output_paths = []
         
         for page_num in range(total_pages):
+            page_start = time.time()
+            print(f"  [DEBUG] Processing page {page_num + 1}/{total_pages}...")
             # Extract page data
             start = page_num * capacity
             end = min(start + capacity, len(data_to_encode))
             page_data = data_to_encode[start:end]
+            
+            print(f"  [DEBUG] Page data size: {len(page_data)} bytes")
             
             # Pad to capacity if needed
             if len(page_data) < capacity:
                 page_data = page_data + b'\x00' * (capacity - len(page_data))
             
             # Apply ECC
+            print(f"  [DEBUG] Applying ECC encoding...")
+            ecc_start = time.time()
             ecc_data, nsym, data_per_block = encode_with_ecc(
                 page_data, self.ecc_percent, num_interleave_blocks=4
             )
+            print(f"  [DEBUG] ECC done in {time.time() - ecc_start:.2f}s (nsym={nsym}, block_size={data_per_block})")
             
             # Find best scramble mask
+            print(f"  [DEBUG] Finding best scramble mask...")
+            scramble_start = time.time()
             mask_idx, scrambled_data = find_best_mask(ecc_data)
+            print(f"  [DEBUG] Scramble done in {time.time() - scramble_start:.2f}s (mask={mask_idx})")
             
             # Build page payload (header + data)
+            print(f"  [DEBUG] Building page payload...")
             payload = build_page_payload(
                 filename=filename,
                 original_data=original_data,
@@ -168,9 +192,13 @@ class HexEncoder:
                 scramble_mask=mask_idx,
                 page_data=scrambled_data
             )
+            print(f"  [DEBUG] Payload size: {len(payload)} bytes")
             
             # Encode to glyphs
+            print(f"  [DEBUG] Encoding to glyphs...")
+            glyph_start = time.time()
             glyphs = encode_data_to_glyphs(payload, self.index_to_glyph)
+            print(f"  [DEBUG] Glyph encoding done in {time.time() - glyph_start:.2f}s ({len(glyphs)} glyphs)")
             
             # Trim or pad to exact grid size
             if len(glyphs) > self.glyphs_per_page:
@@ -181,6 +209,8 @@ class HexEncoder:
                 glyphs.extend([empty_glyph] * (self.glyphs_per_page - len(glyphs)))
             
             # Render page
+            print(f"  [DEBUG] Rendering page ({self.num_cols}x{self.num_rows} = {self.glyphs_per_page} glyphs)...")
+            render_start = time.time()
             page_img = render_page(
                 glyphs_data=glyphs,
                 num_cols=self.num_cols,
@@ -191,16 +221,25 @@ class HexEncoder:
                 cell_size=self.cell_size,
                 dpi=self.dpi
             )
+            print(f"  [DEBUG] Render done in {time.time() - render_start:.2f}s")
             
             # Save as PNG
+            print(f"  [DEBUG] Saving PNG...")
+            save_start = time.time()
             output_path = os.path.join(output_dir, f"{filename}_page{page_num + 1:03d}.png")
             pil_img = Image.fromarray(page_img, mode='L')
             
             # Set DPI metadata
             pil_img.save(output_path, dpi=(self.dpi, self.dpi))
+            print(f"  [DEBUG] Save done in {time.time() - save_start:.2f}s")
+            
             output_paths.append(output_path)
             
-            print(f"  Page {page_num + 1}/{total_pages}: {output_path}")
+            page_time = time.time() - page_start
+            print(f"  Page {page_num + 1}/{total_pages}: {output_path} ({page_time:.1f}s)")
+        
+        total_time = time.time() - start_time
+        print(f"  [DEBUG] Total encoding time: {total_time:.1f}s")
         
         return output_paths
 
