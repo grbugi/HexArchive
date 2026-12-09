@@ -151,8 +151,13 @@ class HexEncoder:
                 page_data = page_data + b'\x00' * (capacity - len(page_data))
             
             # Apply ECC
+            # Determine number of interleave blocks based on data size
+            num_interleave = 4
+            while num_interleave > 1 and len(page_data) // num_interleave < 8:
+                num_interleave //= 2
+            
             ecc_data, nsym, block_size = encode_with_ecc(
-                page_data, self.ecc_percent, num_interleave_blocks=4
+                page_data, self.ecc_percent, num_interleave_blocks=num_interleave
             )
             
             # Find best scramble mask
