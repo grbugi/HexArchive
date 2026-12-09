@@ -330,8 +330,8 @@ def read_glyph_from_image(img: np.ndarray, cx: float, cy: float,
         state = classify_sector_value(int(mean_val), T_white_gray, T_gray_black)
         sectors.append(state)
     
-    # Read core
-    core_radius = max(2, int(size * 0.15))
+    # Read core (increased radius to match rendering)
+    core_radius = max(3, int(size * 0.35))
     cx_int, cy_int = int(cx), int(cy)
     x0 = max(0, cx_int - core_radius)
     y0 = max(0, cy_int - core_radius)
@@ -344,15 +344,20 @@ def read_glyph_from_image(img: np.ndarray, cx: float, cy: float,
     else:
         core_brightness = 128
     
-    # Determine core state based on polarity
+    # Determine core state based on polarity rules
+    # Count black sectors
     num_black = sum(1 for s in sectors if s == 2)
+    
+    # Threshold for black vs white (core is never gray)
+    core_threshold = (T_white_gray + T_gray_black) / 2
+    is_dark = core_brightness < core_threshold
     
     if num_black <= 3:
         # Direct polarity: dark core = state 0, light core = state 1
-        core_state = 0 if core_brightness < (T_white_gray + T_gray_black) / 2 else 1
+        core_state = 0 if is_dark else 1
     else:
         # Inverted polarity: light core = state 0, dark core = state 1
-        core_state = 1 if core_brightness < (T_white_gray + T_gray_black) / 2 else 0
+        core_state = 1 if is_dark else 0
     
     return (tuple(sectors), core_state)
 

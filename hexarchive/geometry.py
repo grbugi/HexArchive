@@ -34,6 +34,12 @@ def hex_to_pixel(col: int, row: int, size: float) -> Tuple[float, float]:
     Convert hex grid coordinates (offset coordinates, odd-r) to pixel coordinates.
     Pointy-top orientation.
     
+    For pointy-top hexagons:
+    - Width = sqrt(3) * size
+    - Height = 2 * size
+    - Horizontal spacing = sqrt(3) * size
+    - Vertical spacing = 1.5 * size
+    
     Args:
         col: Column index
         row: Row index
@@ -43,6 +49,7 @@ def hex_to_pixel(col: int, row: int, size: float) -> Tuple[float, float]:
         (x, y) pixel coordinates of hex center
     """
     # Pointy-top, odd-r offset layout
+    # Odd rows are shifted right by half a hex width
     x = size * SQRT3 * (col + 0.5 * (row & 1))
     y = size * 1.5 * row
     return (x, y)
@@ -86,39 +93,46 @@ def axial_round(q: float, r: float) -> Tuple[int, int]:
 def get_hex_vertices(cx: float, cy: float, size: float) -> np.ndarray:
     """
     Get the 6 vertices of a pointy-top hexagon centered at (cx, cy).
-    Vertices are ordered clockwise starting from top (12 o'clock).
+    Pointy-top: vertex at top (12 o'clock position).
+    Vertices are ordered clockwise starting from top.
     
     Returns:
         Array of shape (6, 2) with vertex coordinates
     """
     vertices = np.zeros((6, 2))
     for i in range(6):
-        angle = math.radians(60 * i - 30)  # pointy-top: first vertex at top
+        # Pointy-top: first vertex at top (-90 degrees)
+        angle = math.radians(60 * i - 90)
         vertices[i, 0] = cx + size * math.cos(angle)
         vertices[i, 1] = cy + size * math.sin(angle)
     return vertices
 
 
 def get_sector_centers(cx: float, cy: float, size: float, 
-                       inner_ratio: float = 0.3, outer_ratio: float = 0.75) -> np.ndarray:
+                       inner_ratio: float = 0.3, outer_ratio: float = 0.6) -> np.ndarray:
     """
     Get the center positions of the 6 radial sectors within a hexagon.
     
-    Sectors are at clock positions: 1:00, 3:00, 5:00, 7:00, 9:00, 11:00
-    which correspond to angles: -60°, 0°, 60°, 120°, 180°, 240° (from top, clockwise)
+    For pointy-top hexagon with vertices at top:
+    - Vertex 0: top (12 o'clock)
+    - Vertex 1: upper-right (2 o'clock)
+    - Vertex 2: lower-right (4 o'clock)
+    - Vertex 3: bottom (6 o'clock)
+    - Vertex 4: lower-left (8 o'clock)
+    - Vertex 5: upper-left (10 o'clock)
     
-    Actually for pointy-top with vertices at top:
-    - Sector 0 (1:00): angle = -60° from vertical = 330° or equivalently between vertex 0 and 1
-    - Sector 1 (3:00): angle = 0° from horizontal right
-    - etc.
-    
-    The 6 sectors divide the hex into 6 triangular regions from center to edges.
-    Each sector center is at the midpoint of the corresponding edge, at outer_ratio distance.
+    Sectors (clock positions):
+    - Sector 0 (1:00): between vertex 0 and 1
+    - Sector 1 (3:00): between vertex 1 and 2
+    - Sector 2 (5:00): between vertex 2 and 3
+    - Sector 3 (7:00): between vertex 3 and 4
+    - Sector 4 (9:00): between vertex 4 and 5
+    - Sector 5 (11:00): between vertex 5 and 0
     
     Args:
         cx, cy: Center of hexagon
         size: Hexagon size (center to vertex)
-        inner_ratio: Not used for center calculation, but defines inner boundary
+        inner_ratio: Not used for center calculation
         outer_ratio: Fraction of size at which sector center is placed
     
     Returns:
@@ -126,16 +140,15 @@ def get_sector_centers(cx: float, cy: float, size: float,
     """
     centers = np.zeros((6, 2))
     for i in range(6):
-        # Sector i corresponds to the edge between vertex i and vertex (i+1)%6
-        # The direction to the edge midpoint is at angle 60*i degrees from the first vertex direction
-        # For pointy-top, vertex 0 is at top (angle = -90° or 270°)
-        # Edge midpoints are at angles: -60°, 0°, 60°, 120°, 180°, 240° from horizontal
-        # Actually: midpoint of edge between vertex i and i+1
+        # Sector i is between vertex i and vertex (i+1)%6
         # Vertex i is at angle (60*i - 90)° from horizontal
         # Edge midpoint direction is at angle (60*i - 90 + 30)° = (60*i - 60)°
+        angle = math.radians(60 * i - 60)
         
-        angle = math.radians(60 * i - 60)  # Direction to edge midpoint
-        dist = size * outer_ratio * (SQRT3 / 2.0)  # Distance to edge midpoint from center
+        # Distance to edge midpoint from center
+        # For a regular hexagon, the distance from center to edge midpoint is size * cos(30°)
+        dist = size * outer_ratio * (SQRT3 / 2.0)
+        
         centers[i, 0] = cx + dist * math.cos(angle)
         centers[i, 1] = cy + dist * math.sin(angle)
     
