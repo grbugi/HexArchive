@@ -268,7 +268,7 @@ def draw_calibration_strip_fast(img: np.ndarray, x: int, y: int,
         img[y+2*third:y+height, x:x+width] = 0
 
 
-def render_page(glyphs_ List[Tuple[Tuple[int, ...], int]],
+def render_page(glyphs_data: List[Tuple[Tuple[int, ...], int]],
                 num_cols: int, num_rows: int,
                 page_width_px: int, page_height_px: int,
                 margin_px: int, cell_size: int,
