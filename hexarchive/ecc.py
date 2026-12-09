@@ -46,6 +46,11 @@ def encode_rs(data: bytes, nsym: int = DEFAULT_ECC_SYMBOLS) -> bytes:
     Returns:
         Encoded data (original + ECC parity)
     """
+    # Safety check: nsym must be strictly less than data length
+    if nsym >= len(data):
+        print(f"  WARNING in encode_rs: nsym ({nsym}) >= data length ({len(data)}), adjusting...")
+        nsym = max(2, len(data) - 1)
+    
     codec = create_rs_codec(nsym)
     return bytes(codec.encode(data))
 
@@ -169,8 +174,12 @@ def encode_with_ecc(data: bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
     # Constraint: nsym must be < block_size and >= 2
     nsym = compute_ecc_symbols(block_size, ecc_percent)
     
+    print(f"  Debug encode_with_ecc: data_len={data_len}, num_blocks={num_interleave_blocks}, block_size={block_size}, raw_nsym={nsym}")
+    
     # Ensure nsym is valid: must be at least 2 and strictly less than block_size
     nsym = max(2, min(nsym, block_size - 1))
+    
+    print(f"  Debug encode_with_ecc: final nsym={nsym}")
     
     # RS encode each block
     encoded_blocks = []

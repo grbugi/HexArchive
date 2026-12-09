@@ -156,9 +156,14 @@ class HexEncoder:
             while num_interleave > 1 and len(page_data) // num_interleave < 8:
                 num_interleave //= 2
             
+            print(f"  Debug: page_data size = {len(page_data)} bytes")
+            print(f"  Debug: num_interleave = {num_interleave}")
+            
             ecc_data, nsym, block_size = encode_with_ecc(
                 page_data, self.ecc_percent, num_interleave_blocks=num_interleave
             )
+            
+            print(f"  Debug: block_size = {block_size}, nsym = {nsym}")
             
             # Find best scramble mask
             mask_idx, scrambled_data = find_best_mask(ecc_data)
