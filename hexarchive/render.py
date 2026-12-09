@@ -57,64 +57,63 @@ def _precompute_hex_mask(size: float) -> Tuple[np.ndarray, np.ndarray, np.ndarra
     """
     Precompute sector masks for a single hexagon of given size.
     Returns masks for each of the 6 sectors and the core.
+    
+    For pointy-top hexagon:
+    - Vertex 0: top (-90°)
+    - Vertex 1: upper-right (-30°)
+    - Vertex 2: lower-right (30°)
+    - Vertex 3: bottom (90°)
+    - Vertex 4: lower-left (150°)
+    - Vertex 5: upper-left (210°)
+    
+    Sector i is the triangular region from center to edge between vertex i and vertex (i+1)%6.
     """
     # Create a local coordinate system centered at (0,0)
-    # Size of the local grid
-    grid_size = int(size * 2.2) + 2
+    grid_size = int(size * 2.5) + 2
     half = grid_size // 2
     
     # Create coordinate grids
     y, x = np.mgrid[-half:half+1, -half:half+1]
     
     # Compute angle and distance from center for each pixel
-    angles = np.arctan2(y, x)  # -pi to pi
+    angles = np.arctan2(y, x)  # -pi to pi, in radians
     distances = np.sqrt(x*x + y*y)
     
-    # Hexagon boundary: for pointy-top, the boundary depends on angle
-    # The hexagon has vertices at angles -90, -30, 30, 90, 150, 210 degrees
-    # For pointy-top, the "radius" at angle theta is:
-    # r(θ) = size * cos(30°) / cos(θ mod 60° - 30°)
-    
-    # Normalize angles to 0-360 range
+    # Convert angles to degrees and normalize to 0-360
     angles_deg = np.degrees(angles)
     angles_deg = np.where(angles_deg < 0, angles_deg + 360, angles_deg)
     
-    # For each sector (60° wedge), compute the hexagon boundary distance
-    # Sector i covers angles from (60*i - 90) to (60*(i+1) - 90) degrees
-    # But we need to check if pixel is inside hexagon AND in which sector
+    # For pointy-top hexagon, compute boundary distance at each angle
+    # The hexagon has vertices at: -90, -30, 30, 90, 150, 210 degrees
+    # For a given angle θ, distance to boundary is:
+    # r(θ) = size * cos(30°) / cos((θ mod 60°) - 30°)
     
-    # Hexagon mask: pixel is inside if distance < hex_radius at that angle
-    # For pointy-top hexagon with size s:
-    # The boundary consists of 6 edges. For a given angle θ,
-    # the distance to boundary is: s * cos(30°) / cos(θ mod 60° - 30°)
-    
-    # Normalize to 0-60 range
+    # Normalize angle to 0-60 range for boundary calculation
     angle_mod = angles_deg % 60
-    # Distance to hex boundary at this angle
     hex_r = size * math.cos(math.radians(30)) / np.cos(np.radians(angle_mod - 30))
     
-    # Hexagon mask
+    # Hexagon mask: pixel is inside if distance <= hex_r
     hex_mask = distances <= hex_r
     
     # Sector masks: divide hexagon into 6 sectors
     # Sector i: angle from (60*i - 90) to (60*(i+1) - 90)
+    # Normalize to 0-360 range
     sector_masks = []
     for i in range(6):
-        start_angle = 60 * i - 90
-        end_angle = 60 * (i + 1) - 90
+        start_angle = (60 * i - 90) % 360
+        end_angle = (60 * (i + 1) - 90) % 360
         
-        # Normalize angles for comparison
-        a = angles_deg.copy()
-        if start_angle < 0:
-            # Sector wraps around 0/360
-            in_sector = (a >= (start_angle + 360)) | (a < end_angle)
+        if start_angle < end_angle:
+            # Normal case: sector doesn't wrap around 0
+            in_sector = (angles_deg >= start_angle) & (angles_deg < end_angle)
         else:
-            in_sector = (a >= start_angle) & (a < end_angle)
+            # Sector wraps around 0/360
+            in_sector = (angles_deg >= start_angle) | (angles_deg < end_angle)
         
         sector_masks.append(hex_mask & in_sector)
     
-    # Core mask: small circle in center
-    core_r = size * 0.15
+    # Core mask: circle in center (2.5x larger for better readability)
+    core_r = size * 0.35
     core_mask = distances <= core_r
     
     return hex_mask, np.array(sector_masks), core_mask, half
@@ -127,20 +126,27 @@ def _draw_hex_fast(img: np.ndarray, cx: int, cy: int, size: float,
     """
     Draw a single hex glyph using precomputed masks.
     Much faster than PIL polygon drawing.
+    
+    Core polarity rules:
+    - 0-3 black sectors: direct polarity (core_state 0=black, 1=white)
+    - 4-6 black sectors: inverted polarity (core_state 0=white, 1=black)
+    - Core is ALWAYS black or white (never gray)
     """
     h, w = img.shape
     
     # State to pixel value mapping
     state_values = [255, 128, 0]  # white, gray, black
     
-    # Determine core polarity
+    # Count black sectors to determine core polarity
     num_black = sum(1 for s in sectors if s == 2)
-    inverted = num_black > 3
     
-    if inverted:
-        core_value = 255 if core_state == 0 else 128
+    # Determine core color based on polarity rules
+    if num_black <= 3:
+        # Direct polarity: core_state 0 = black, 1 = white
+        core_value = 0 if core_state == 0 else 255
     else:
-        core_value = 0 if core_state == 0 else 128
+        # Inverted polarity: core_state 0 = white, 1 = black
+        core_value = 255 if core_state == 0 else 0
     
     # Compute bounding box in image
     y0 = max(0, cy - half)
@@ -189,7 +195,7 @@ def _draw_hex_fast(img: np.ndarray, cx: int, cy: int, size: float,
         img_region = img[iy0:iy0+actual_h, ix0:ix0+actual_w]
         img_region[mask_region] = state_values[state]
     
-    # Draw core
+    # Draw core (always black or white, never gray)
     core_region = core_mask[my0:my0+actual_h, mx0:mx0+actual_w]
     img_region = img[iy0:iy0+actual_h, ix0:ix0+actual_w]
     img_region[core_region] = core_value
@@ -289,11 +295,21 @@ def render_page(glyphs_data: List[Tuple[Tuple[int, ...], int]],
     print_w = page_width_px - 2 * margin_px
     print_h = page_height_px - 2 * margin_px
     
-    grid_width = SQRT3 * size * num_cols
-    grid_height = size * 1.5 * (num_rows - 1) + 2 * size if num_rows > 1 else 2 * size
+    # For pointy-top hexagons:
+    # - Width of one hex = sqrt(3) * size
+    # - Height of one hex = 2 * size
+    # - Horizontal spacing = sqrt(3) * size
+    # - Vertical spacing = 1.5 * size
     
-    offset_x = margin_px + (print_w - grid_width) / 2 + SQRT3 * size / 2
-    offset_y = margin_px + (print_h - grid_height) / 2 + size
+    hex_width = SQRT3 * size
+    hex_height = 2 * size
+    
+    grid_width = hex_width * num_cols
+    grid_height = hex_height + 1.5 * size * (num_rows - 1) if num_rows > 1 else hex_height
+    
+    # Center the grid
+    offset_x = margin_px + (print_w - grid_width) / 2 + hex_width / 2
+    offset_y = margin_px + (print_h - grid_height) / 2 + size  # +size to account for top vertex
     
     # Draw fiducial markers at corners
     fid_size = size * 2.0
