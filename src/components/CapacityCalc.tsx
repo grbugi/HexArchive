@@ -188,7 +188,7 @@ export function CapacityCalc() {
       {/* Visual Preview */}
       <div className="rounded-xl border border-gray-800/50 bg-gray-900/30 p-6">
         <h3 className="text-lg font-bold text-white mb-4">Визуализация сетки</h3>
-        <div className="flex justify-center overflow-auto max-h-[600px]">
+        <div className="w-full" style={{ minHeight: '520px' }}>
           <GridPreview cols={result.numCols} rows={result.numRows} />
         </div>
         <p className="text-center text-xs text-gray-500 mt-3">
@@ -285,49 +285,70 @@ function ResultCard({ label, value, unit, highlight = false }: {
 }
 
 function GridPreview({ cols, rows }: { cols: number; rows: number }) {
-  // Larger display size
-  const maxDisplaySize = 800
-  const scale = Math.min(maxDisplaySize / cols, 500 / rows, 6)
-  const displayW = Math.max(100, cols * scale)
-  const displayH = Math.max(100, rows * scale)
+  // Fixed container size
+  const containerW = 800
+  const containerH = 500
   
-  // Memoize cells to prevent re-rendering
-  const cells = React.useMemo(() => {
+  // Calculate hex size to fit in container
+  const sqrt3 = Math.sqrt(3)
+  const hexWidth = containerW / (cols * sqrt3)
+  const hexHeight = containerH / (rows * 1.5)
+  const size = Math.min(hexWidth, hexHeight) * 0.9
+  
+  // Memoize hexagons
+  const hexagons = React.useMemo(() => {
     const result: React.ReactNode[] = []
-    const stepX = displayW / cols
-    const stepY = displayH / rows
     
     // Limit number of cells for performance
-    const maxCells = 10000
-    const skipX = Math.max(1, Math.ceil(cols * rows / maxCells))
+    const maxCells = 5000
+    const totalCells = cols * rows
+    const skipFactor = Math.max(1, Math.ceil(Math.sqrt(totalCells / maxCells)))
     
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if ((r * cols + c) % skipX !== 0) continue
+    for (let r = 0; r < rows; r += skipFactor) {
+      for (let c = 0; c < cols; c += skipFactor) {
+        // Pointy-top hexagon position
+        const x = sqrt3 * size * (c + 0.5 * (r & 1)) + size
+        const y = size * 1.5 * r + size
+        
+        // Generate hexagon path (pointy-top)
+        const points = []
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI / 3) * i - Math.PI / 2
+          const px = x + size * 0.9 * Math.cos(angle)
+          const py = y + size * 0.9 * Math.sin(angle)
+          points.push(`${px},${py}`)
+        }
         
         // Pseudo-random fill based on position
         const hash = ((c * 7 + r * 13) % 5)
         const fill = hash === 0 ? '#1a1a1a' : hash === 1 ? '#555' : hash === 2 ? '#888' : hash === 3 ? '#bbb' : '#eee'
         
         result.push(
-          <rect
+          <polygon
             key={`${c}-${r}`}
-            x={c * stepX}
-            y={r * stepY}
-            width={stepX * skipX}
-            height={stepY}
+            points={points.join(' ')}
             fill={fill}
+            stroke="#333"
+            strokeWidth="0.5"
           />
         )
       }
     }
     return result
-  }, [cols, rows, displayW, displayH])
+  }, [cols, rows, size])
   
   return (
-    <svg width={displayW + 4} height={displayH + 4} className="rounded border border-gray-800">
-      <rect width="100%" height="100%" fill="#0d0d14" />
-      {cells}
-    </svg>
+    <div className="w-full flex justify-center">
+      <svg 
+        width={containerW} 
+        height={containerH} 
+        viewBox={`0 0 ${containerW} ${containerH}`}
+        className="rounded border border-gray-800 bg-[#0d0d14]"
+        style={{ maxWidth: '100%', height: 'auto' }}
+      >
+        <rect width="100%" height="100%" fill="#0d0d14" />
+        {hexagons}
+      </svg>
+    </div>
   )
 }
