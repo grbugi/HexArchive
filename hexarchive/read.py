@@ -344,20 +344,51 @@ def read_glyph_from_image(img: np.ndarray, cx: float, cy: float,
     else:
         core_brightness = 128
     
-    # Determine core state based on polarity rules
-    # Count black sectors
+    # Determine core state based on NEW polarity rules
+    # Count sectors by type
     num_black = sum(1 for s in sectors if s == 2)
+    num_gray = sum(1 for s in sectors if s == 1)
+    num_white = sum(1 for s in sectors if s == 0)
     
-    # Threshold for black vs white (core is never gray)
+    # Thresholds for classification
     core_threshold = (T_white_gray + T_gray_black) / 2
-    is_dark = core_brightness < core_threshold
     
-    if num_black <= 3:
-        # Direct polarity: dark core = state 0, light core = state 1
-        core_state = 0 if is_dark else 1
+    # Determine if core is dark, gray, or light
+    if core_brightness < T_gray_black:
+        core_is = 'black'
+    elif core_brightness > T_white_gray:
+        core_is = 'white'
     else:
-        # Inverted polarity: light core = state 0, dark core = state 1
-        core_state = 1 if is_dark else 0
+        core_is = 'gray'
+    
+    # Apply NEW rules to determine core_state
+    if num_black <= 3:
+        # Rule 1: core is gray (state 0) or black (state 1)
+        if core_is == 'black':
+            core_state = 1
+        else:  # gray or white
+            core_state = 0
+    elif num_black >= 4:
+        # Rule 2: core is white (state 0) or gray (state 1)
+        if core_is == 'white':
+            core_state = 0
+        else:  # gray or black
+            core_state = 1
+    elif num_gray >= 2:
+        # Rule 3: core is white (state 0) or black (state 1)
+        if core_is == 'white':
+            core_state = 0
+        else:  # gray or black
+            core_state = 1 if core_is == 'black' else 0
+    elif num_white >= 2:
+        # Rule 4: core is white (state 0) or gray (state 1)
+        if core_is == 'white':
+            core_state = 0
+        else:  # gray or black
+            core_state = 1 if core_is == 'gray' else 0
+    else:
+        # Fallback
+        core_state = 0 if core_is in ['white', 'gray'] else 1
     
     return (tuple(sectors), core_state)
 

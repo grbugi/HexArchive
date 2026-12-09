@@ -127,26 +127,43 @@ def _draw_hex_fast(img: np.ndarray, cx: int, cy: int, size: float,
     Draw a single hex glyph using precomputed masks.
     Much faster than PIL polygon drawing.
     
-    Core polarity rules:
-    - 0-3 black sectors: direct polarity (core_state 0=black, 1=white)
-    - 4-6 black sectors: inverted polarity (core_state 0=white, 1=black)
-    - Core is ALWAYS black or white (never gray)
+    Core polarity rules (NEW):
+    - 0-3 black sectors → core is gray (128) or black (0)
+    - 4-6 black sectors → core is white (255) or gray (128)
+    - 2-6 gray sectors → core is white (255) or black (0)
+    - 2-6 white sectors → core is white (255) or gray (128)
+    
+    Key rule: Core must contrast with dominant sector color.
+    Never have all sectors gray AND core gray.
     """
     h, w = img.shape
     
     # State to pixel value mapping
     state_values = [255, 128, 0]  # white, gray, black
     
-    # Count black sectors to determine core polarity
+    # Count sectors by type
     num_black = sum(1 for s in sectors if s == 2)
+    num_gray = sum(1 for s in sectors if s == 1)
+    num_white = sum(1 for s in sectors if s == 0)
     
-    # Determine core color based on polarity rules
+    # Determine core color based on NEW rules
+    # Priority order: black count, then gray count, then white count
+    
     if num_black <= 3:
-        # Direct polarity: core_state 0 = black, 1 = white
-        core_value = 0 if core_state == 0 else 255
-    else:
-        # Inverted polarity: core_state 0 = white, 1 = black
+        # Rule 1: 0-3 black sectors → core is gray or black
+        core_value = 128 if core_state == 0 else 0
+    elif num_black >= 4:
+        # Rule 2: 4-6 black sectors → core is white or gray
+        core_value = 255 if core_state == 0 else 128
+    elif num_gray >= 2:
+        # Rule 3: 2-6 gray sectors (and < 4 black) → core is white or black
         core_value = 255 if core_state == 0 else 0
+    elif num_white >= 2:
+        # Rule 4: 2-6 white sectors (and < 4 black, < 2 gray) → core is white or gray
+        core_value = 255 if core_state == 0 else 128
+    else:
+        # Fallback (should not happen with valid glyphs)
+        core_value = 128 if core_state == 0 else 0
     
     # Compute bounding box in image
     y0 = max(0, cy - half)
