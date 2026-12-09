@@ -4,18 +4,22 @@ import { GlyphExplorer } from './components/GlyphExplorer'
 import { Pipeline } from './components/Pipeline'
 import { CapacityCalc } from './components/CapacityCalc'
 import { CodeBlock } from './components/CodeBlock'
+import { EncodePage } from './pages/EncodePage'
+import { DecodePage } from './pages/DecodePage'
 import { 
   FileArchive, Cpu, Shield, Printer, ScanLine, 
   Hexagon, HardDrive, ChevronRight, Terminal,
-  Layers, Zap, Eye, BookOpen
+  Layers, Zap, Eye, BookOpen, Upload, Download
 } from 'lucide-react'
 
-type Tab = 'overview' | 'glyphs' | 'pipeline' | 'calculator' | 'usage'
+type Tab = 'encode' | 'decode' | 'overview' | 'glyphs' | 'pipeline' | 'calculator' | 'usage'
 
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>('overview')
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
+    { id: 'encode', label: 'Кодировать', icon: <Upload size={16} /> },
+    { id: 'decode', label: 'Декодировать', icon: <Download size={16} /> },
     { id: 'overview', label: 'Обзор', icon: <Eye size={16} /> },
     { id: 'glyphs', label: 'Глифы', icon: <Hexagon size={16} /> },
     { id: 'pipeline', label: 'Конвейер', icon: <Layers size={16} /> },
@@ -101,6 +105,8 @@ function App() {
 
       {/* Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        {activeTab === 'encode' && <EncodePage />}
+        {activeTab === 'decode' && <DecodePage />}
         {activeTab === 'overview' && <OverviewTab />}
         {activeTab === 'glyphs' && <GlyphExplorer />}
         {activeTab === 'pipeline' && <Pipeline />}
