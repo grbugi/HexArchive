@@ -216,40 +216,24 @@ class HexDecoder:
             all_data = apply_mask(all_data, scramble_mask)
             
             # ECC decode
-            # Try to determine ECC parameters from data size
-            data_len = len(all_data)
+            # Recompute ECC parameters from ecc_percent (must match encoder)
+            from hexarchive.ecc import _max_data_per_block, _pick_nsym
+            data_per_block = _max_data_per_block(self.ecc_percent)
+            nsym = _pick_nsym(data_per_block, self.ecc_percent)
+            if nsym < 2:
+                data_per_block = 1
+                nsym = 2
             
-            # Estimate block_size and nsym
-            # Try different configurations to find one that works
-            decoded_data = None
-            errors = 0
-            
-            for num_blocks in [4, 2, 1]:
-                if data_len < num_blocks * 3:  # Need at least 3 bytes per block
-                    continue
-                    
-                block_size = data_len // num_blocks
-                encoded_block_size = block_size // (num_blocks if num_blocks > 1 else 1)
-                
-                # Estimate nsym
-                nsym = max(2, min(int(block_size * self.ecc_percent / 100), block_size - 1))
-                
-                try:
-                    decoded_data, errors = decode_with_ecc(
-                        all_data, nsym, max(1, block_size),
-                        num_interleave_blocks=num_blocks,
-                        original_data_length=data_len
-                    )
-                    if decoded_data:
-                        break
-                except Exception as e:
-                    continue
-            
-            if decoded_data is None:
-                print(f"    ECC decode warning: could not decode, using raw data")
-                decoded_data = all_data
-            else:
+            try:
+                decoded_data, errors = decode_with_ecc(
+                    all_data, nsym, data_per_block,
+                    num_interleave_blocks=4,
+                    original_data_length=len(all_data)
+                )
                 print(f"    ECC corrected {errors} errors")
+            except Exception as e:
+                print(f"    ECC decode warning: {e}")
+                decoded_data = all_data
             
             # Decompress if needed
             if compressed and HAS_ZSTD:
