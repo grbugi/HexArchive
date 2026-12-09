@@ -49,7 +49,7 @@ def _max_data_per_block(ecc_percent: float) -> int:
     return max(1, max_data)
 
 
-def encode_rs( bytes, nsym: int) -> bytes:
+def encode_rs(data: bytes, nsym: int) -> bytes:
     """Encode a single block with Reed-Solomon."""
     if nsym < 2 or nsym >= RS_MAX_CODEWORD:
         raise ValueError(f"nsym must be in [2, 254], got {nsym}")
@@ -61,7 +61,7 @@ def encode_rs( bytes, nsym: int) -> bytes:
     return bytes(codec.encode(data))
 
 
-def decode_rs( bytes, nsym: int) -> Tuple[bytes, int]:
+def decode_rs(data: bytes, nsym: int) -> Tuple[bytes, int]:
     """Decode a single RS-encoded block, returning (data, errors_corrected)."""
     codec = reedsolo.RSCodec(nsym)
     result = codec.decode(data)
@@ -90,7 +90,7 @@ def interleave_blocks(blocks: List[bytes]) -> bytes:
     return bytes(out)
 
 
-def deinterleave_blocks( bytes, num_blocks: int) -> List[bytes]:
+def deinterleave_blocks(data: bytes, num_blocks: int) -> List[bytes]:
     """Reverse of interleave_blocks."""
     if num_blocks <= 0:
         return []
@@ -104,7 +104,7 @@ def deinterleave_blocks( bytes, num_blocks: int) -> List[bytes]:
 
 # ---------- High-level API ----------
 
-def encode_with_ecc( bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
+def encode_with_ecc(data: bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
                     num_interleave_blocks: int = 4) -> Tuple[bytes, int, int]:
     """
     Full ECC encoding pipeline.
@@ -159,7 +159,7 @@ def encode_with_ecc( bytes, ecc_percent: float = DEFAULT_ECC_PERCENT,
     return b''.join(result_parts), nsym, data_per_block
 
 
-def decode_with_ecc( bytes, nsym: int, data_per_block: int,
+def decode_with_ecc(data: bytes, nsym: int, data_per_block: int,
                     num_interleave_blocks: int = 4,
                     original_data_length: int = None) -> Tuple[bytes, int]:
     """
