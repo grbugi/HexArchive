@@ -19,24 +19,59 @@
 
 ## Установка
 
+### Python-бэкенд
+
 ```bash
 pip install -r requirements.txt
 # или
 pip install -e .
 ```
 
+### Веб-интерфейс (опционально)
+
+```bash
+npm install
+```
+
 ### Зависимости
 
+**Python:**
 - Python 3.11+
 - NumPy
 - Pillow
 - OpenCV (cv2)
 - reedsolo
 - zstandard
+- FastAPI
+- uvicorn
+
+**Node.js (для веб-интерфейса):**
+- Node.js 18+
+- React 18
+- TypeScript
+- Vite
 
 ## Использование
 
-### Кодирование файла
+### Веб-интерфейс (рекомендуется)
+
+Запустите FastAPI сервер и веб-интерфейс:
+
+```bash
+# Терминал 1: Запуск бэкенда
+python server.py
+
+# Терминал 2: Запуск фронтенда
+npm run dev
+```
+
+Откройте http://localhost:3000 в браузере:
+- **Кодировать**: загрузите файл → настройте параметры → скачайте ZIP с PNG для печати
+- **Декодировать**: загрузите сканы → настройте параметры → скачайте восстановленный файл
+
+### CLI (командная строка)
+
+#### Кодирование файла
 
 ```bash
 # Базовое кодирование (A4, 600 dpi, cell_size=10)
@@ -55,7 +90,7 @@ python -m hexarchive encode important.docx \
 python -m hexarchive encode data.bin --no-compress -o ./pages/
 ```
 
-### Декодирование (восстановление)
+#### Декодирование (восстановление)
 
 ```bash
 # Восстановление из одного скана
@@ -65,11 +100,22 @@ python -m hexarchive decode scan_page1.png -o ./restored/
 python -m hexarchive decode scan_*.png -o ./restored/
 ```
 
-### Информация о вместимости
+#### Информация о вместимости
 
 ```bash
 python -m hexarchive info --paper A4 --dpi 600 --cell-size 10
 ```
+
+### REST API
+
+Сервер предоставляет следующие эндпоинты:
+
+- `POST /api/encode` — кодирование файла (multipart/form-data)
+- `POST /api/decode` — декодирование сканов (multipart/form-data)
+- `GET /api/info` — информация о вместимости для заданных параметров
+- `GET /api/download/{filename}` — скачивание результата
+
+Документация API доступна по адресу http://localhost:8000/docs (Swagger UI) после запуска сервера.
 
 ## Архитектура
 
